@@ -50,7 +50,8 @@
     return;
   }
 
-  var esSuscripcion = /[?&]sub=1\b/.test(window.location.search || "");
+  var esSuscripcion = /[?&]sub=1\b/.test(window.location.search || "") ||
+    Boolean(localStorage.getItem("devsystem_pending_subscription"));
 
   if (esSuscripcion) {
     /* Regreso de la autorización de mensualidad automática:

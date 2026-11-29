@@ -139,10 +139,10 @@ exports.handler = async (event) => {
     const endDate = addMonthsSafe(startDate, cobrosTotales - 1);
 
     const preapproval = {
-      reason: "DEV SYSTEM ACADEMY — Colegiatura mensual",
+      reason: "DEV SYSTEM ACADEMY - Colegiatura mensual",
       external_reference: "sub-" + email,
       payer_email: email,
-      back_url: SITE_URL + "/enrollment-success?sub=1",
+      back_url: SITE_URL + "/enrollment-success",
       status: "pending",
       auto_recurring: {
         frequency: 1,
