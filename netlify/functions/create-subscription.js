@@ -175,6 +175,7 @@ exports.handler = async (event) => {
       return json(502, {
         error:
           "Mercado Pago no pudo crear la mensualidad automática. Intenta de nuevo en unos minutos.",
+        detalle: mpData.message || mpData.error || null,
       });
     }
 
