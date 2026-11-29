@@ -178,6 +178,54 @@
     return Promise.resolve(getLocalPaymentDates(email));
   }
 
+  function getSubscriptionForUser(email) {
+    if (cloudMode && window.DevSystemCloud.getSubscription) {
+      return window.DevSystemCloud.getSubscription(email).catch(function () { return null; });
+    }
+    return Promise.resolve(null);
+  }
+
+  function fechaLarga(iso) {
+    try {
+      return new Date(iso).toLocaleDateString("es-MX", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+    } catch (_) {
+      return "—";
+    }
+  }
+
+  function renderSubBanner(sub) {
+    var banner = document.getElementById("sub-banner");
+    if (!banner) return;
+    if (!sub || sub.status !== "authorized" || !sub.next_charge_at) {
+      banner.style.display = "none";
+      banner.innerHTML = "";
+      return;
+    }
+    var dias = Math.ceil((new Date(sub.next_charge_at) - new Date()) / 86400000);
+    if (dias < 0 || dias > 3) {
+      banner.style.display = "none";
+      banner.innerHTML = "";
+      return;
+    }
+    banner.style.display = "block";
+    banner.innerHTML =
+      "<div style='display:flex;align-items:center;justify-content:space-between;gap:0.8rem;flex-wrap:wrap;background:var(--accent-dim);border:1px solid var(--accent);color:var(--text-2);padding:0.7rem 1rem;border-radius:0.75rem;font-size:0.85rem'>" +
+      "<span>Tu próximo cobro de " + formatMxn(sub.amount) + " es el " + fechaLarga(sub.next_charge_at) + ".</span>" +
+      "<button class='btn' id='sub-banner-btn' style='background:var(--accent);color:#fff;padding:0.4rem 1rem;font-size:0.78rem;border:0'>Ver mensualidad</button></div>";
+    var btn = document.getElementById("sub-banner-btn");
+    if (btn) btn.addEventListener("click", function () { switchTab("pagos"); });
+  }
+
+  function renderSubBannerForUser() {
+    return getSubscriptionForUser(user.email).then(function (sub) {
+      renderSubBanner(sub);
+    });
+  }
+
   function getActiveMonth(paidMonths, progress) {
     var paid = paidMonths || [];
     progress = progress || {};
@@ -1825,22 +1873,47 @@
     }
 
     if (pagarContent) {
+      var sub = await getSubscriptionForUser(user.email);
+      renderSubBanner(sub);
+      var restantes = Math.max(0, 12 - info.mesesPagados);
       var payHtml = "";
+
       if (info.mesesPagados >= 12) {
         payHtml = "<p style='color:var(--green)'><strong>Programa completado ✓</strong></p><p class='small' style='color:var(--muted)'>Ya cubriste las 12 mensualidades del programa.</p>";
-      } else if (info.estado === "al_corriente") {
-        payHtml = "<p style='color:var(--green)'><strong>Estás al corriente ✓</strong></p><p class='small' style='color:var(--muted)'>Tu próximo pago (Mes " + info.proximoMes + ") es el " + info.fechaVencimiento.toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" }) + ".</p>";
-        payHtml += "<button class='btn btn-ghost' id='pago-adelantado-btn' style='margin-top:0.8rem'>Pagar por adelantado</button>";
+      } else if (sub && sub.status === "authorized") {
+        var hechos = Number(sub.cobros_hechos || 0);
+        var totalCobros = Number(sub.cobros_totales || 0) || 12;
+        var pctSub = totalCobros ? Math.min(100, Math.round((hechos / totalCobros) * 100)) : 0;
+        var proximo = sub.next_charge_at ? fechaLarga(sub.next_charge_at) : "por confirmar";
+        payHtml =
+          "<div style='display:flex;align-items:center;gap:0.5rem'><span style='width:9px;height:9px;border-radius:50%;background:var(--green);display:inline-block'></span><strong>Mensualidad automática activa</strong></div>" +
+          "<div class='summary-row' style='margin-top:0.8rem'><span>Importe</span><strong style='font-family:var(--font-mono,monospace)'>" + formatMxn(sub.amount) + "</strong></div>" +
+          "<div class='summary-row'><span>Próximo cobro</span><strong>" + proximo + "</strong></div>" +
+          "<div class='summary-row'><span>Avance</span><strong>" + hechos + " de " + totalCobros + " cobros realizados</strong></div>" +
+          "<div style='height:6px;background:var(--line);border-radius:999px;margin-top:0.5rem;overflow:hidden'><div style='height:100%;width:" + pctSub + "%;background:var(--accent)'></div></div>" +
+          (Number(sub.failure_count || 0) > 0
+            ? "<div style='margin-top:0.9rem;background:rgba(245,158,11,0.14);border:1px solid var(--amber);color:var(--amber);padding:0.65rem 0.8rem;border-radius:0.6rem;font-size:0.8rem;line-height:1.45'>No pudimos procesar tu último cobro. Mercado Pago lo reintentará en los próximos días. Revisa que tu tarjeta tenga fondos y esté vigente.</div>"
+            : "") +
+          "<button class='btn-text' id='cancel-sub-btn' style='margin-top:0.9rem;color:var(--danger)'>Cancelar mensualidad automática</button>" +
+          "<p id='sub-message' class='small' style='margin-top:0.4rem;color:var(--muted)'></p>";
       } else {
-        payHtml = "<p class='small' style='color:var(--muted)'>Realiza el pago de tu siguiente mensualidad para mantener tu acceso activo.</p>";
-        payHtml += "<button class='btn btn-brand' id='pago-mensualidad-btn' style='margin-top:0.8rem'>Pagar " + formatMxn(info.monto) + "</button>";
+        payHtml =
+          "<div id='sub-opciones'>" +
+          "<label style='display:block;border:1px solid var(--accent);background:var(--surface-2);border-radius:0.75rem;padding:0.85rem;margin-bottom:0.6rem;cursor:pointer'>" +
+          "<span style='display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap'><input type='radio' name='sub-opcion' value='auto' checked style='accent-color:var(--accent)'><strong>Mensualidad automática</strong><span style='margin-left:auto;background:var(--accent-dim);color:var(--accent);font-size:0.66rem;font-weight:800;letter-spacing:0.04em;padding:0.15rem 0.5rem;border-radius:999px'>RECOMENDADO</span></span>" +
+          "<span class='small' style='display:block;margin:0.45rem 0 0 1.6rem;color:var(--text-2)'>$7,000 MXN cada mes · " + restantes + (restantes === 1 ? " pago restante" : " pagos restantes") + "</span>" +
+          "<span class='small' style='display:block;margin:0.2rem 0 0 1.6rem;color:var(--muted)'>Se cobra solo, sin que estés pendiente de la fecha. Cancelas cuando quieras.</span></label>" +
+          "<label style='display:block;border:1px solid var(--line);border-radius:0.75rem;padding:0.85rem;cursor:pointer'>" +
+          "<span style='display:flex;align-items:center;gap:0.5rem'><input type='radio' name='sub-opcion' value='manual' style='accent-color:var(--accent)'><strong>Pagar solo este módulo</strong></span>" +
+          "<span class='small' style='display:block;margin:0.45rem 0 0 1.6rem;color:var(--muted)'>" + formatMxn(info.monto) + " · tendrás que renovar cada mes</span></label>" +
+          "</div>" +
+          "<button class='btn btn-brand' id='sub-primario-btn' style='margin-top:0.8rem;width:100%'>Activar mi mensualidad</button>" +
+          "<p id='sub-legal' class='small' style='margin-top:0.5rem;color:var(--muted)'>Al activar la mensualidad autorizas " + restantes + " cobros de $7,000 MXN. Puedes cancelarla en cualquier momento desde este portal.</p>" +
+          "<div id='portal-wallet-container-pagos' style='margin-top:0.8rem'></div>" +
+          "<p id='pago-message' class='small' style='margin-top:0.4rem;color:var(--muted)'></p>";
       }
-      payHtml += "<div id='portal-wallet-container-pagos' style='margin-top:0.8rem'></div>";
-      payHtml += "<p id='pago-message' class='small' style='margin-top:0.4rem;color:var(--muted)'></p>";
       pagarContent.innerHTML = payHtml;
 
-      var payBtn = document.getElementById("pago-mensualidad-btn");
-      var advanceBtn = document.getElementById("pago-adelantado-btn");
       var payMsg = document.getElementById("pago-message");
       var wallet = document.getElementById("portal-wallet-container-pagos");
       var phone = (enrollment && enrollment.phone) || "";
@@ -1867,13 +1940,92 @@
           if (payMsg) payMsg.textContent = "Error: " + (err && err.message ? err.message : err) + ". Intenta de nuevo.";
         }
       };
-      if (payBtn) {
-        payBtn.addEventListener("click", function () { startPayment(info.proximoMes, info.monto); });
+
+      var cancelBtn = document.getElementById("cancel-sub-btn");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", async function () {
+          var confirma = window.confirm(
+            "¿Cancelar tu mensualidad automática? Conservarás el acceso a los módulos que ya pagaste."
+          );
+          if (!confirma) return;
+          var subMsg = document.getElementById("sub-message");
+          cancelBtn.disabled = true;
+          if (subMsg) subMsg.textContent = "Cancelando...";
+          try {
+            var token = window.DevSystemCloud && window.DevSystemCloud.getAccessToken
+              ? await window.DevSystemCloud.getAccessToken()
+              : null;
+            if (!token) throw new Error("Tu sesión expiró. Vuelve a iniciar sesión.");
+            var res = await fetch("/.netlify/functions/cancel-subscription", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              body: JSON.stringify({ email: user.email }),
+            });
+            var data = await res.json().catch(function () { return {}; });
+            if (!res.ok) throw new Error(data.error || "No se pudo cancelar la mensualidad.");
+            showToast("Mensualidad automática cancelada");
+            renderPagos();
+          } catch (err) {
+            if (subMsg) subMsg.textContent = "Error: " + (err && err.message ? err.message : err);
+            cancelBtn.disabled = false;
+          }
+        });
       }
-      if (advanceBtn) {
-        advanceBtn.addEventListener("click", function () { startPayment(info.proximoMes, info.monto); });
+
+      var primaryBtn = document.getElementById("sub-primario-btn");
+      var legal = document.getElementById("sub-legal");
+      var radios = document.querySelectorAll("input[name='sub-opcion']");
+      var opcionActual = "auto";
+
+      var pintarOpcion = function () {
+        if (!primaryBtn) return;
+        if (opcionActual === "auto") {
+          primaryBtn.textContent = "Activar mi mensualidad";
+          if (legal) legal.style.display = "";
+        } else {
+          primaryBtn.textContent = "Pagar " + formatMxn(info.monto);
+          if (legal) legal.style.display = "none";
+          if (wallet) wallet.innerHTML = "";
+        }
+      };
+
+      for (var ri = 0; ri < radios.length; ri++) {
+        radios[ri].addEventListener("change", function () {
+          opcionActual = this.value;
+          pintarOpcion();
+        });
       }
-      if (!payBtn && !advanceBtn && wallet) wallet.style.display = "none";
+
+      if (primaryBtn) {
+        primaryBtn.addEventListener("click", async function () {
+          if (opcionActual === "manual") {
+            startPayment(info.proximoMes, info.monto);
+            return;
+          }
+          primaryBtn.disabled = true;
+          if (payMsg) payMsg.textContent = "Creando tu mensualidad automática...";
+          try {
+            var res = await fetch("/.netlify/functions/create-subscription", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: user.email, fullName: user.name }),
+            });
+            var data = await res.json().catch(function () { return {}; });
+            if (!res.ok) throw new Error(data.error || "No se pudo crear la mensualidad.");
+            if (!data.initPoint) throw new Error("Mercado Pago no devolvió la URL de autorización.");
+            localStorage.setItem(
+              "devsystem_pending_subscription",
+              JSON.stringify({ email: user.email, cobros: data.cobrosTotales, amount: data.amount })
+            );
+            if (payMsg) payMsg.textContent = "Te llevamos a Mercado Pago para autorizar los cobros...";
+            window.location.href = data.initPoint;
+          } catch (err) {
+            if (payMsg) payMsg.textContent = "Error: " + (err && err.message ? err.message : err);
+            primaryBtn.disabled = false;
+          }
+        });
+      }
+      if (!primaryBtn && !cancelBtn && wallet) wallet.style.display = "none";
     }
 
     if (historialBody) {
@@ -1992,6 +2144,7 @@
 
   renderHeader();
   renderPagoWarning();
+  renderSubBannerForUser();
   renderProgress();
   renderAdmissionSteps();
   renderDayCard();

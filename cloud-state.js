@@ -420,12 +420,34 @@
     } catch (_) { return null; }
   }
 
+  async function getSubscription(email) {
+    var c = getClient();
+    if (!c) return null;
+    var response = await c
+      .from("subscriptions")
+      .select("*")
+      .eq("email", String(email || "").toLowerCase())
+      .maybeSingle();
+    if (response.error) return null;
+    return response.data;
+  }
+
+  async function getAccessToken() {
+    var c = getClient();
+    if (!c) return null;
+    var response = await c.auth.getSession();
+    if (response.error || !response.data || !response.data.session) return null;
+    return response.data.session.access_token;
+  }
+
   window.DevSystemCloud = {
     isEnabled: isEnabled,
     signUp: signUp,
     signIn: signIn,
     signOut: signOut,
     getCurrentUser: getCurrentUser,
+    getAccessToken: getAccessToken,
+    getSubscription: getSubscription,
     upsertEnrollment: upsertEnrollment,
     getEnrollment: getEnrollment,
     recordMonthlyPayment: recordMonthlyPayment,
