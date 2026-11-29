@@ -37,7 +37,7 @@ async function insertEvent(payload) {
   return res.ok;
 }
 
-async function upsertMonthlyPayment(email, monthId, amount, dateApproved) {
+async function upsertMonthlyPayment(email, monthId, amount, dateApproved, source) {
   const res = await fetch(SUPABASE_URL + "/rest/v1/monthly_payments", {
     method: "POST",
     headers: {
@@ -52,11 +52,295 @@ async function upsertMonthlyPayment(email, monthId, amount, dateApproved) {
       plan: "Plan Base",
       price_label: String(amount),
       status: "paid",
-      source: "mp_webhook",
+      source: source || "mp_webhook",
       updated_at: dateApproved || new Date().toISOString(),
     }),
   });
   return res.ok;
+}
+
+/* ------------------------- Suscripciones ------------------------- */
+
+function addMonthsSafe(date, months) {
+  const d = new Date(date.getTime());
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const lastDay = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  d.setUTCDate(Math.min(day, lastDay));
+  return d;
+}
+
+async function sbGet(path) {
+  const res = await fetch(SUPABASE_URL + path, {
+    headers: { apikey: ANON_KEY, Authorization: "Bearer " + ANON_KEY },
+  });
+  if (!res.ok) return null;
+  return res.json().catch(function () { return null; });
+}
+
+async function sbPatch(path, payload) {
+  const res = await fetch(SUPABASE_URL + path, {
+    method: "PATCH",
+    headers: {
+      apikey: ANON_KEY,
+      Authorization: "Bearer " + ANON_KEY,
+      "Content-Type": "application/json",
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify(payload),
+  });
+  return res.ok;
+}
+
+async function getSubByPreapproval(preapprovalId) {
+  const data = await sbGet(
+    "/rest/v1/subscriptions?preapproval_id=eq." +
+      encodeURIComponent(preapprovalId) +
+      "&select=*"
+  );
+  return Array.isArray(data) && data.length ? data[0] : null;
+}
+
+async function maxMesPagado(email) {
+  const data = await sbGet(
+    "/rest/v1/monthly_payments?email=eq." +
+      encodeURIComponent(String(email).toLowerCase()) +
+      "&status=eq.paid&select=month_id&order=month_id.desc&limit=1"
+  );
+  if (!Array.isArray(data) || !data.length) return 0;
+  const n = Number(data[0].month_id);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function handlePreapproval(preapprovalId) {
+  const res = await fetch(
+    "https://api.mercadopago.com/preapproval/" + encodeURIComponent(preapprovalId),
+    { headers: { Authorization: "Bearer " + process.env.MP_ACCESS_TOKEN } }
+  );
+  if (!res.ok) {
+    console.warn(
+      "[mp-webhook] preapproval " + preapprovalId + " no consultable (" + res.status + ")"
+    );
+    return;
+  }
+  const pre = await res.json().catch(function () { return null; });
+  if (!pre) return;
+
+  const email = String(pre.external_reference || "")
+    .replace(/^sub-/, "")
+    .trim()
+    .toLowerCase();
+  const sub =
+    (await getSubByPreapproval(preapprovalId).catch(function () { return null; })) ||
+    (email
+      ? (await sbGet(
+          "/rest/v1/subscriptions?email=eq." + encodeURIComponent(email) + "&select=*"
+        ).catch(function () { return null; }))?.[0]
+      : null);
+
+  if (!sub) {
+    console.warn("[mp-webhook] preapproval " + preapprovalId + " sin fila local — omitido");
+    return;
+  }
+
+  const mapa = {
+    authorized: "authorized",
+    paused: "paused",
+    cancelled: "cancelled",
+    pending: "pending",
+    finished: "finished",
+  };
+  const nuevo = mapa[pre.status] || sub.status;
+  const patch = { status: nuevo, updated_at: new Date().toISOString() };
+
+  const proximo =
+    pre.next_payment_date ||
+    (pre.auto_recurring && pre.auto_recurring.next_payment_date) ||
+    null;
+  if (proximo) patch.next_charge_at = proximo;
+  if (nuevo === "cancelled" && !sub.cancelled_at) {
+    patch.cancelled_at = new Date().toISOString();
+  }
+
+  await sbPatch(
+    "/rest/v1/subscriptions?preapproval_id=eq." + encodeURIComponent(preapprovalId),
+    patch
+  ).catch(function () { return false; });
+
+  console.log(
+    "[mp-webhook] preapproval=" +
+      preapprovalId +
+      " status=" +
+      pre.status +
+      " → " +
+      nuevo +
+      " email=" +
+      sub.email
+  );
+}
+
+async function handleAuthorizedPayment(authPaymentId) {
+  const res = await fetch(
+    "https://api.mercadopago.com/authorized_payments/" +
+      encodeURIComponent(authPaymentId),
+    { headers: { Authorization: "Bearer " + process.env.MP_ACCESS_TOKEN } }
+  );
+  if (!res.ok) {
+    console.warn(
+      "[mp-webhook] authorized_payment " + authPaymentId + " no consultable (" + res.status + ")"
+    );
+    return;
+  }
+  const ap = await res.json().catch(function () { return null; });
+  if (!ap) return;
+
+  const sub = await getSubByPreapproval(ap.preapproval_id).catch(function () {
+    return null;
+  });
+  if (!sub) {
+    console.warn(
+      "[mp-webhook] authorized_payment=" +
+        authPaymentId +
+        " sin suscripción local (preapproval=" +
+        ap.preapproval_id +
+        ") — omitido"
+    );
+    return;
+  }
+
+  const estado = ap.status || (ap.payment && ap.payment.status) || "unknown";
+  const fecha =
+    ap.debit_date ||
+    ap.date_created ||
+    (ap.payment && ap.payment.date_created) ||
+    new Date().toISOString();
+  const monto =
+    Number(ap.transaction_amount) ||
+    Number(ap.payment && ap.payment.transaction_amount) ||
+    Number(sub.amount) ||
+    0;
+
+  /* Idempotencia: el mismo cobro no se aplica dos veces. */
+  if (sub.last_charge_at && new Date(fecha).getTime() <= new Date(sub.last_charge_at).getTime()) {
+    console.log(
+      "[mp-webhook] authorized_payment=" + authPaymentId + " ya aplicado (fecha " + fecha + ") — omitido"
+    );
+    return;
+  }
+
+  if (estado !== "approved") {
+    /* Rechazo o intento programado: se audita, NO se bloquea el acceso. */
+    if (estado !== "scheduled") {
+      await sbPatch(
+        "/rest/v1/subscriptions?preapproval_id=eq." +
+          encodeURIComponent(sub.preapproval_id),
+        {
+          failure_count: Number(sub.failure_count || 0) + 1,
+          last_failure_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }
+      ).catch(function () { return false; });
+    }
+
+    await insertEvent({
+      payment_id: "ap-" + authPaymentId,
+      email: sub.email,
+      month_id: null,
+      status: "subscription_" + estado,
+      amount: monto,
+      raw: ap,
+    }).catch(function () {});
+
+    console.log(
+      "[mp-webhook] authorized_payment=" +
+        authPaymentId +
+        " status=" +
+        estado +
+        " email=" +
+        sub.email +
+        " → sin acceso (MP reintentará)"
+    );
+    return;
+  }
+
+  /* Cobro aprobado: siguiente módulo y avance de la suscripción. */
+  const siguiente = (await maxMesPagado(sub.email).catch(function () { return 0; })) + 1;
+  if (siguiente < 1 || siguiente > 12) {
+    console.warn(
+      "[mp-webhook] authorized_payment=" + authPaymentId + " sin módulo disponible para " + sub.email
+    );
+    return;
+  }
+
+  let okPay = false;
+  try {
+    okPay = await upsertMonthlyPayment(
+      sub.email,
+      siguiente,
+      monto,
+      fecha,
+      "mp_subscription"
+    );
+  } catch (_) {
+    okPay = false;
+  }
+  if (!okPay) {
+    console.error(
+      "[mp-webhook] authorized_payment=" +
+        authPaymentId +
+        " falló al registrar monthly_payments — se reintentará"
+    );
+    return;
+  }
+
+  await updateEnrollmentActivo(sub.email).catch(function () {});
+
+  const hechos = Number(sub.cobros_hechos || 0) + 1;
+  const totales = Number(sub.cobros_totales || 0) || 12;
+  const termino = hechos >= totales;
+  const patch = {
+    cobros_hechos: hechos,
+    last_charge_at: fecha,
+    failure_count: 0,
+    status: termino ? "finished" : "authorized",
+    updated_at: new Date().toISOString(),
+  };
+  patch.next_charge_at = termino
+    ? null
+    : addMonthsSafe(new Date(fecha), 1).toISOString();
+
+  await sbPatch(
+    "/rest/v1/subscriptions?preapproval_id=eq." + encodeURIComponent(sub.preapproval_id),
+    patch
+  ).catch(function () {});
+
+  await insertEvent({
+    payment_id: "ap-" + authPaymentId,
+    email: sub.email,
+    month_id: siguiente,
+    status: "approved",
+    amount: monto,
+    raw: ap,
+  }).catch(function () {});
+
+  console.log(
+    "[mp-webhook] authorized_payment=" +
+      authPaymentId +
+      " status=approved mes=" +
+      siguiente +
+      " email=" +
+      sub.email +
+      " monto=" +
+      monto +
+      " cobros=" +
+      hechos +
+      "/" +
+      totales +
+      (termino ? " → suscripción terminada" : "")
+  );
 }
 
 async function updateEnrollmentActivo(email) {
@@ -135,6 +419,24 @@ exports.handler = async (event) => {
     /* Extraer ID del pago (3 formatos) */
     let paymentId = null;
     let tipo = body.type || body.topic || qs.topic || "";
+
+    /* Avisos de suscripciones: misma firma, mismo 200, otra rama. */
+    const dataId = body.data && body.data.id
+      ? String(body.data.id)
+      : (qs.id ? String(qs.id) : null);
+    if (tipo === "subscription_preapproval" && dataId) {
+      await handlePreapproval(dataId).catch(function (err) {
+        console.warn("[mp-webhook] error preapproval: " + (err && err.message));
+      });
+      return { statusCode: 200, headers: corsHeaders, body: "{}" };
+    }
+    if (tipo === "subscription_authorized_payment" && dataId) {
+      await handleAuthorizedPayment(dataId).catch(function (err) {
+        console.warn("[mp-webhook] error authorized_payment: " + (err && err.message));
+      });
+      return { statusCode: 200, headers: corsHeaders, body: "{}" };
+    }
+
     if (tipo === "payment") {
       if (body.data && body.data.id) {
         paymentId = String(body.data.id);
