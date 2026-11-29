@@ -129,10 +129,10 @@ async function handlePreapproval(preapprovalId) {
   const pre = await res.json().catch(function () { return null; });
   if (!pre) return;
 
-  const email = String(pre.external_reference || "")
-    .replace(/^sub-/, "")
-    .trim()
-    .toLowerCase();
+  const ref = String(pre.external_reference || "");
+  const email = ref.includes("@")
+    ? ref.replace(/^sub-/, "").trim().toLowerCase()
+    : String(pre.payer_email || "").trim().toLowerCase();
   const sub =
     (await getSubByPreapproval(preapprovalId).catch(function () { return null; })) ||
     (email

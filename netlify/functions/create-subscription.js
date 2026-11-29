@@ -138,9 +138,13 @@ exports.handler = async (event) => {
     const startDate = new Date(Date.now() + 2 * 60 * 1000);
     const endDate = addMonthsSafe(startDate, cobrosTotales - 1);
 
+    /* external_reference de MP no admite "@": se guarda una versión segura.
+       La relación real se hace por preapproval_id. */
+    const refSeguro = "sub-" + email.replace(/[^a-z0-9._-]/g, "_");
+
     const preapproval = {
       reason: "DEV SYSTEM ACADEMY - Colegiatura mensual",
-      external_reference: "sub-" + email,
+      external_reference: refSeguro,
       payer_email: email,
       back_url: SITE_URL + "/enrollment-success",
       status: "pending",
