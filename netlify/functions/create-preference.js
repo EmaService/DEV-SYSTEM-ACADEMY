@@ -53,6 +53,17 @@ exports.handler = async (event) => {
     },
     auto_return: "approved",
     statement_descriptor: "DEV SYSTEM ACADEMY",
+    // Solo tarjeta y saldo de Mercado Pago. Transferencia SPEI, efectivo y
+    // cajero quedan excluidos porque esas pantallas muestran el nombre del
+    // titular de la cuenta.
+    payment_methods: {
+      excluded_payment_types: [
+        { id: "bank_transfer" },
+        { id: "ticket" },
+        { id: "atm" },
+      ],
+      installments: 12,
+    },
     external_reference: "mes-" + monthId + "-" + email,
     notification_url: "https://dev-system-academy.netlify.app/.netlify/functions/mp-webhook",
     metadata: { month_id: monthId, email: email },
