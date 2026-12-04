@@ -2138,6 +2138,146 @@
     }, 3000);
   }
 
+  function escHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function renderBecaAviso() {
+    var host = document.getElementById("beca-modal-host");
+    if (!host) return;
+    if (!cloudMode || !window.DevSystemCloud.getEnrollment) return;
+
+    var payments = await getPaymentDatesForUser(user.email).catch(function () { return []; });
+    var info = getPagoEstado(payments);
+    if (info.mesesPagados >= 12) return;
+    if (info.estado === "al_corriente") return;
+
+  try {
+    var guardKey = "devsystem_aviso_beca_" + user.email;
+    var hoy = new Date().toISOString().slice(0, 10);
+
+    var enrollmentData = await window.DevSystemCloud.getEnrollment(user.email).catch(function () { return null; });
+    if (!enrollmentData) return;
+
+    var becaActiva = enrollmentData.beca_activa !== false;
+    var becaVence = enrollmentData.beca_vence_el || null;
+
+    var exams = await window.DevSystemCloud.getMonthExams(user.email).catch(function () { return []; });
+    var progressMap = await window.DevSystemCloud.getProgressMap(user.email).catch(function () { return {}; });
+    var unidades = Object.keys(progressMap || {}).filter(function (k) { return progressMap[k]; }).length;
+    var aprobados = (exams || []).filter(function (e) { return e && e.passed; });
+    var promedio = null;
+    if (aprobados.length) {
+      var sum = 0;
+      aprobados.forEach(function (e) { sum += Number(e.score) || 0; });
+      promedio = Math.round((sum / aprobados.length) * 10) / 10;
+    }
+    var cursados = aprobados.length || info.mesesPagados;
+    var restantes = Math.max(0, 12 - cursados);
+
+    var vencimiento = info.fechaVencimiento;
+    var limite = becaVence
+      ? new Date(String(becaVence) + "T12:00:00")
+      : new Date(vencimiento.getTime() + 5 * 86400000);
+    var diasAtraso = Math.max(0, Math.round((new Date() - vencimiento) / 86400000));
+
+    var regularPrice = getMonthlyMonto(info.proximoMes);
+    var becaPrice = (window.DEV_SYSTEM_CONFIG || {}).preferredPrice || 7000;
+    var ahorro = Math.max(0, regularPrice - becaPrice);
+
+    var nombre = enrollmentData.full_name || user.name || "";
+    if (!nombre) return;
+
+    // franja permanente en Inicio
+    function mostrarFranja() {
+      var banner = document.getElementById("pago-banner");
+      if (!banner) return;
+      var corto = "Tu mensualidad lleva " + diasAtraso + " días de atraso. Conserva tu beca pagando antes del " + limite.toLocaleDateString("es-MX", { day: "numeric", month: "long" }) + ".";
+      banner.style.display = "block";
+      banner.innerHTML =
+        "<div style='display:flex;align-items:center;justify-content:space-between;gap:0.8rem;flex-wrap:wrap;background:" + (info.estado === "vencido" ? "var(--danger)" : "var(--amber)") + ";color:" + (info.estado === "vencido" ? "#ffffff" : "#001a41") + ";padding:0.7rem 1rem;border-radius:0.75rem;font-size:0.85rem;font-weight:700'><span>" + corto + "</span><button class='btn' id='pago-banner-btn' style='background:#001a41;color:#fff;padding:0.4rem 1rem;font-size:0.78rem;border:0'>Ir a Pagos</button></div>";
+      var bbtn = document.getElementById("pago-banner-btn");
+      if (bbtn) bbtn.addEventListener("click", function () { switchTab("pagos"); });
+    }
+
+    // si ya se mostró hoy, solo la franja
+    if (localStorage.getItem(guardKey) === hoy) {
+      mostrarFranja();
+      return;
+    }
+
+    var overlay = document.createElement("div");
+    overlay.id = "beca-modal-overlay";
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:1000;padding:1rem";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+
+    var card = document.createElement("div");
+    card.style.cssText = "background:var(--bg-card);border:1px solid var(--line);border-radius:var(--radius-xl);max-width:480px;width:100%;padding:1.5rem;max-height:90vh;overflow:auto";
+    overlay.appendChild(card);
+
+    if (becaActiva) {
+      var html = "";
+      html += "<h2 style='font-family:var(--font-serif);font-size:1.4rem;margin:0 0 0.5rem'>" + escHtml(nombre) + ", queremos que termines el programa</h2>";
+      if (promedio !== null || cursados) {
+        html += "<p class='small' style='color:var(--muted);margin:0 0 1rem'>Vas con " + promedio + " de promedio y te faltan " + restantes + " módulos para titularte.</p>";
+      }
+      html += "<div style='display:grid;grid-template-columns:1fr 1fr;gap:0.6rem;margin-bottom:1rem'>";
+      html += "<div style='background:var(--gold-dim);border:1px solid var(--gold);border-radius:0.75rem;padding:0.8rem;text-align:center'><p class='small' style='color:var(--gold);font-weight:800;margin:0'>BECA VIGENTE</p><p style='font-family:var(--font-mono);font-size:1.5rem;margin:0.3rem 0'>" + formatMxn(becaPrice) + "</p><p class='small' style='color:var(--muted);margin:0'>pagando antes del " + limite.toLocaleDateString("es-MX", { day: "numeric", month: "short" }) + "</p></div>";
+      html += "<div style='background:var(--surface-2);border:1px solid var(--line);border-radius:0.75rem;padding:0.8rem;text-align:center'><p class='small' style='color:var(--muted);font-weight:800;margin:0'>TARIFA REGULAR</p><p style='font-family:var(--font-mono);font-size:1.5rem;margin:0.3rem 0'>" + formatMxn(regularPrice) + "</p><p class='small' style='color:var(--muted);margin:0'>a partir del " + limite.toLocaleDateString("es-MX", { day: "numeric", month: "short" }) + "</p></div>";
+      html += "</div>";
+      html += "<p class='small' style='color:var(--muted);margin:0 0 0.4rem'>Tu mensualidad lleva " + diasAtraso + " días de atraso.</p>";
+      html += "<p class='small' style='color:var(--muted);margin:0 0 1rem'>Pagando dentro de la fecha conservas " + formatMxn(ahorro) + " y mantienes la beca en los módulos que te faltan.</p>";
+      html += "<button class='btn btn-brand' id='beca-pagar-btn' style='width:100%'>Pagar y conservar mi beca</button>";
+      html += "<button class='btn btn-ghost' id='beca-recordar-btn' style='width:100%;margin-top:0.5rem'>Recordármelo después</button>";
+      card.innerHTML = html;
+    } else {
+      card.innerHTML =
+        "<h2 style='font-family:var(--font-serif);font-size:1.4rem;margin:0 0 0.5rem'>Tu beca por desempeño venció el " + limite.toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" }) + "</h2>" +
+        "<p class='small' style='color:var(--muted);margin:0 0 0.4rem'>Tu mensualidad del Módulo " + String(info.proximoMes).padStart(2, "0") + " es de " + formatMxn(regularPrice) + ".</p>" +
+        "<p class='small' style='color:var(--muted);margin:0 0 1rem'>Conservas el acceso a los módulos que ya pagaste.</p>" +
+        "<p class='small' style='color:var(--muted);margin:0 0 1rem'>Si quieres revisar tu caso, escríbenos.</p>" +
+        "<button class='btn btn-brand' id='beca-pagar-btn' style='width:100%'>Pagar " + formatMxn(regularPrice) + "</button>" +
+        "<button class='btn btn-ghost' id='beca-cerrar-btn' style='width:100%;margin-top:0.5rem'>Cerrar</button>";
+    }
+
+    host.appendChild(overlay);
+
+    var focusables = overlay.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+    var first = focusables[0], last = focusables[focusables.length - 1];
+    if (first) first.focus();
+    overlay.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { cerrar(); return; }
+      if (e.key !== "Tab" || focusables.length === 0) return;
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+    overlay.addEventListener("click", function (e) { if (e.target === overlay) cerrar(); });
+
+    function cerrar() {
+      localStorage.setItem(guardKey, hoy);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      mostrarFranja();
+    }
+
+    var pagarBtn = document.getElementById("beca-pagar-btn");
+    if (pagarBtn) pagarBtn.addEventListener("click", function () { switchTab("pagos"); cerrar(); });
+    var recordar = document.getElementById("beca-recordar-btn");
+    if (recordar) recordar.addEventListener("click", cerrar);
+    var cerrarBtn = document.getElementById("beca-cerrar-btn");
+    if (cerrarBtn) cerrarBtn.addEventListener("click", cerrar);
+
+    mostrarFranja();
+  } catch (err) {
+    /* Si fallan los datos, mejor nada que un aviso con huecos. */
+    console.warn("[beca] no se pudo armar el aviso: " + (err && err.message));
+  }
+}
+
   /* ===================================================================
      INIT
      =================================================================== */
@@ -2145,6 +2285,7 @@
   renderHeader();
   renderPagoWarning();
   renderSubBannerForUser();
+  renderBecaAviso().catch(function () {});
   renderProgress();
   renderAdmissionSteps();
   renderDayCard();
