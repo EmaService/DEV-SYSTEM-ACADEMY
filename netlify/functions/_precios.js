@@ -36,6 +36,33 @@ async function obtenerEnrollment(email) {
           beca_vence_el: row.beca_vence_el || null,
         };
       }
+      return { exam_passed: false, beca_activa: true, beca_vence_el: null };
+    }
+    /* Si la columna beca_activa aún no existe (SQL pendiente), usar solo exam_passed. */
+    if (res.status === 400) {
+      const res2 = await fetch(
+        SUPABASE_URL +
+          "/rest/v1/enrollments?email=eq." +
+          encodeURIComponent(email) +
+          "&select=exam_passed",
+        {
+          headers: {
+            apikey: ANON_KEY,
+            Authorization: "Bearer " + ANON_KEY,
+          },
+        }
+      );
+      if (res2.ok) {
+        const data2 = await res2.json();
+        if (data2 && data2.length > 0) {
+          return {
+            exam_passed: data2[0].exam_passed === true,
+            beca_activa: true,
+            beca_vence_el: null,
+          };
+        }
+        return { exam_passed: false, beca_activa: true, beca_vence_el: null };
+      }
     }
   } catch (_) {
     /* fallback: tarifa escalonada */
