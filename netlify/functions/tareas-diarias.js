@@ -171,7 +171,7 @@ exports.handler = async () => {
           const pagos = (await sbGet(
             "/rest/v1/monthly_payments?email=eq." +
               encodeURIComponent(email) +
-              "&select=month_id,created_at,payment_date,updated_at"
+              "&select=month_id,updated_at"
           )) || [];
           const meses = new Set();
           pagos.forEach(function (p) { const n = Number(p.month_id); if (n >= 1 && n <= 12) meses.add(n); });
