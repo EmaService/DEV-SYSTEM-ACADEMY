@@ -42,10 +42,11 @@ exports.handler = async (event) => {
         currency_id: "MXN",
       },
     ],
-    payer: {
-      name: fullName,
-      email: email,
-    },
+    /* Sin bloque `payer`: si se fija payer.email, Mercado Pago exige que quien
+       paga use ese correo exacto y rechaza a cualquier otro ("Intente nuevamente
+       con el e-mail correcto"). Eso impide que un familiar pague por el alumno.
+       La identidad del alumno viaja en external_reference, que es lo que el
+       webhook usa para acreditar el pago. */
     back_urls: {
       success: "https://dev-system-academy.netlify.app/enrollment-success",
       failure: "https://dev-system-academy.netlify.app/checkout",
