@@ -12,13 +12,13 @@ const SUPABASE_URL = "https://nirgwrsorefkvveospzq.supabase.co";
 const ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5pcmd3cnNvcmVma3Z2ZW9zcHpxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM3MzQwOTcsImV4cCI6MjA5OTMxMDA5N30.Dm-JuEccYfokL2RjdEdocd0d5wN8gnjVCS1p2m4FZ18";
 
-async function obtenerExamPassed(email) {
+async function obtenerEnrollment(email) {
   try {
     const res = await fetch(
       SUPABASE_URL +
         "/rest/v1/enrollments?email=eq." +
         encodeURIComponent(email) +
-        "&select=exam_passed",
+        "&select=exam_passed,beca_activa,beca_vence_el",
       {
         headers: {
           apikey: ANON_KEY,
@@ -28,17 +28,33 @@ async function obtenerExamPassed(email) {
     );
     if (res.ok) {
       const data = await res.json();
-      if (data && data.length > 0 && data[0].exam_passed === true) return true;
+      if (data && data.length > 0) {
+        const row = data[0];
+        return {
+          exam_passed: row.exam_passed === true,
+          beca_activa: row.beca_activa === null ? true : row.beca_activa !== false,
+          beca_vence_el: row.beca_vence_el || null,
+        };
+      }
     }
   } catch (_) {
-    /* fallback: precio escalonado */
+    /* fallback: tarifa escalonada */
   }
-  return false;
+  return { exam_passed: false, beca_activa: true, beca_vence_el: null };
+}
+
+async function obtenerExamPassed(email) {
+  return (await obtenerEnrollment(email)).exam_passed;
+}
+
+async function obtenerBecaActiva(email) {
+  return (await obtenerEnrollment(email)).beca_activa;
 }
 
 async function precioPara(monthId, email) {
-  const examPassed = await obtenerExamPassed(email);
-  return examPassed ? PRECIO_PREFERENTE : PRECIOS_POR_MES[String(monthId)] || null;
+  const enr = await obtenerEnrollment(email);
+  if (enr.exam_passed && enr.beca_activa) return PRECIO_PREFERENTE;
+  return PRECIOS_POR_MES[String(monthId)] || null;
 }
 
 module.exports = {
@@ -46,6 +62,8 @@ module.exports = {
   PRECIOS_POR_MES,
   SUPABASE_URL,
   ANON_KEY,
+  obtenerEnrollment,
   obtenerExamPassed,
+  obtenerBecaActiva,
   precioPara,
 };
