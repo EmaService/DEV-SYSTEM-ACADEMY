@@ -103,9 +103,16 @@ exports.handler = async (event) => {
 
   const email = String(body.email || "").trim().toLowerCase();
   const fullName = String(body.fullName || "").trim();
+  const payerEmailRaw = String(body.payerEmail || "").trim().toLowerCase();
+  const payerEmail = payerEmailRaw || email;
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json(400, { error: "Necesitamos un correo válido para la mensualidad." });
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail)) {
+    return json(400, {
+      error: "El correo de Mercado Pago no es válido. Revísalo o déjalo vacío para usar el de tu cuenta.",
+    });
   }
 
   try {
@@ -145,7 +152,7 @@ exports.handler = async (event) => {
     const preapproval = {
       reason: "DEV SYSTEM ACADEMY - Colegiatura mensual",
       external_reference: refSeguro,
-      payer_email: email,
+      payer_email: payerEmail,
       back_url: SITE_URL + "/enrollment-success",
       status: "pending",
       auto_recurring: {

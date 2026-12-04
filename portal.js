@@ -1909,6 +1909,8 @@
           "</div>" +
           "<button class='btn btn-brand' id='sub-primario-btn' style='margin-top:0.8rem;width:100%'>Activar mi mensualidad</button>" +
           "<p id='sub-legal' class='small' style='margin-top:0.5rem;color:var(--muted)'>Al activar la mensualidad autorizas " + restantes + " cobros de $7,000 MXN. Puedes cancelarla en cualquier momento desde este portal.</p>" +
+          "<label id='sub-payer-wrap' class='small' style='display:block;margin-top:0.6rem;color:var(--muted)'>Correo con el que pagarás en Mercado Pago (opcional)" +
+          "<input id='sub-payer-email' type='email' placeholder='Si es distinto al de tu cuenta' autocomplete='email' style='width:100%;margin-top:0.35rem;padding:0.55rem;border-radius:0.5rem;border:1px solid var(--line);background:var(--surface-2);color:var(--text);font:inherit'></label>" +
           "<div id='portal-wallet-container-pagos' style='margin-top:0.8rem'></div>" +
           "<p id='pago-message' class='small' style='margin-top:0.4rem;color:var(--muted)'></p>";
       }
@@ -1974,6 +1976,7 @@
 
       var primaryBtn = document.getElementById("sub-primario-btn");
       var legal = document.getElementById("sub-legal");
+      var payerWrap = document.getElementById("sub-payer-wrap");
       var radios = document.querySelectorAll("input[name='sub-opcion']");
       var opcionActual = "auto";
 
@@ -1982,9 +1985,11 @@
         if (opcionActual === "auto") {
           primaryBtn.textContent = "Activar mi mensualidad";
           if (legal) legal.style.display = "";
+          if (payerWrap) payerWrap.style.display = "";
         } else {
           primaryBtn.textContent = "Pagar " + formatMxn(info.monto);
           if (legal) legal.style.display = "none";
+          if (payerWrap) payerWrap.style.display = "none";
           if (wallet) wallet.innerHTML = "";
         }
       };
@@ -2005,10 +2010,12 @@
           primaryBtn.disabled = true;
           if (payMsg) payMsg.textContent = "Creando tu mensualidad automática...";
           try {
+            var payerInput = document.getElementById("sub-payer-email");
+            var payerEmail = payerInput ? payerInput.value.trim() : "";
             var res = await fetch("/.netlify/functions/create-subscription", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: user.email, fullName: user.name }),
+              body: JSON.stringify({ email: user.email, fullName: user.name, payerEmail: payerEmail }),
             });
             var data = await res.json().catch(function () { return {}; });
             if (!res.ok) throw new Error(data.error || "No se pudo crear la mensualidad.");
